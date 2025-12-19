@@ -1,13 +1,16 @@
 # Environment variables
 .env
 
+# Build output
+bin/
+
 # Go binaries
 *.exe
 *.exe~
 *.dll
 *.so
 *.dylib
-agent
+adk-agent
 
 # Test binary
 *.test

@@ -52,11 +52,12 @@ A comprehensive Go-based multi-agent AI system using Google's Agent Development 
 
 4. **Run the Agent**
    ```bash
-   # Web UI (recommended)
-   source .env && go run agent.go web api webui
+   # Using Makefile (recommended)
+   make web      # Start with Web UI
+   make run      # Start in CLI mode
 
-   # CLI mode
-   source .env && go run agent.go
+   # Or manually
+   source .env && go run agent.go web api webui
    ```
 
 5. **Open the Web UI**
@@ -88,12 +89,15 @@ A comprehensive Go-based multi-agent AI system using Google's Agent Development 
 
 ```
 adk-go/
-├── agent.go      # Main application with all agents and tools
-├── .env          # API key configuration (not in repo)
-├── .gitignore    # Git ignore rules
-├── go.mod        # Go module definition
-├── go.sum        # Dependency checksums
-└── README.md     # This file
+├── agent.go        # Main application with all agents and tools
+├── Makefile        # Build and run commands
+├── .env.example    # Environment template (copy to .env)
+├── .env            # Your API key configuration (not in repo)
+├── .gitignore      # Git ignore rules
+├── go.mod          # Go module definition
+├── go.sum          # Dependency checksums
+├── LICENSE         # MIT License
+└── README.md       # This file
 ```
 
 ## Architecture

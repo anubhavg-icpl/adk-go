@@ -269,8 +269,7 @@ func getRandomFact(ctx tool.Context, args FactArgs) (FactResult, error) {
 // ============================================================================
 
 func onBeforeModel(ctx agent.CallbackContext, req *model.LLMRequest) (*model.LLMResponse, error) {
-	log.Printf("🔵 [TRACE] Before Model Call")
-	log.Printf("   Request contains %d content parts", len(req.Contents))
+	log.Printf("[TRACE] Before Model Call - Request contains %d content parts", len(req.Contents))
 	return nil, nil // Allow default LLM call
 }
 
@@ -471,13 +470,13 @@ Be friendly, helpful, and efficient. Always aim to provide the most accurate and
 	// Create and execute the launcher
 	l := full.NewLauncher()
 
-	log.Println("🚀 Starting ADK Go Multi-Agent System")
-	log.Println("📋 Available Agents:")
-	log.Println("   - assistant (main coordinator)")
-	log.Println("   - time_agent (time & timezone)")
-	log.Println("   - math_agent (calculator & conversions)")
-	log.Println("   - weather_agent (weather info)")
-	log.Println("   - knowledge_agent (facts & search)")
+	log.Println("Starting ADK Go Multi-Agent System")
+	log.Println("Available Agents:")
+	log.Println("  - assistant (main coordinator)")
+	log.Println("  - time_agent (time & timezone)")
+	log.Println("  - math_agent (calculator & conversions)")
+	log.Println("  - weather_agent (weather info)")
+	log.Println("  - knowledge_agent (facts & search)")
 
 	if err = l.Execute(ctx, config, os.Args[1:]); err != nil {
 		log.Fatalf("Run failed: %v\n\n%s", err, l.CommandLineSyntax())
