@@ -2,19 +2,281 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"math"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 	"google.golang.org/adk/agent"
 	"google.golang.org/adk/agent/llmagent"
 	"google.golang.org/adk/cmd/launcher"
 	"google.golang.org/adk/cmd/launcher/full"
+	"google.golang.org/adk/model"
 	"google.golang.org/adk/model/gemini"
 	"google.golang.org/adk/tool"
+	"google.golang.org/adk/tool/functiontool"
 	"google.golang.org/adk/tool/geminitool"
 	"google.golang.org/genai"
 )
+
+// ============================================================================
+// CUSTOM TOOL DEFINITIONS
+// ============================================================================
+
+// --- Calculator Tool ---
+type CalculatorArgs struct {
+	Operation string  `json:"operation" jsonschema_description:"The math operation: add, subtract, multiply, divide, power, sqrt, sin, cos, tan, log"`
+	A         float64 `json:"a" jsonschema_description:"First number"`
+	B         float64 `json:"b,omitempty" jsonschema_description:"Second number (not needed for sqrt/sin/cos/tan/log)"`
+}
+
+type CalculatorResult struct {
+	Result    float64 `json:"result"`
+	Operation string  `json:"operation"`
+	Error     string  `json:"error,omitempty"`
+}
+
+func calculator(ctx tool.Context, args CalculatorArgs) (CalculatorResult, error) {
+	var result float64
+	op := strings.ToLower(args.Operation)
+
+	switch op {
+	case "add", "+":
+		result = args.A + args.B
+	case "subtract", "-":
+		result = args.A - args.B
+	case "multiply", "*", "x":
+		result = args.A * args.B
+	case "divide", "/":
+		if args.B == 0 {
+			return CalculatorResult{Error: "Division by zero"}, nil
+		}
+		result = args.A / args.B
+	case "power", "pow", "^":
+		result = math.Pow(args.A, args.B)
+	case "sqrt":
+		if args.A < 0 {
+			return CalculatorResult{Error: "Cannot take square root of negative number"}, nil
+		}
+		result = math.Sqrt(args.A)
+	case "sin":
+		result = math.Sin(args.A * math.Pi / 180) // Convert to radians
+	case "cos":
+		result = math.Cos(args.A * math.Pi / 180)
+	case "tan":
+		result = math.Tan(args.A * math.Pi / 180)
+	case "log", "ln":
+		if args.A <= 0 {
+			return CalculatorResult{Error: "Cannot take log of non-positive number"}, nil
+		}
+		result = math.Log(args.A)
+	case "log10":
+		if args.A <= 0 {
+			return CalculatorResult{Error: "Cannot take log of non-positive number"}, nil
+		}
+		result = math.Log10(args.A)
+	default:
+		return CalculatorResult{Error: fmt.Sprintf("Unknown operation: %s", op)}, nil
+	}
+
+	return CalculatorResult{Result: result, Operation: op}, nil
+}
+
+// --- Weather Tool (Mock) ---
+type WeatherArgs struct {
+	City    string `json:"city" jsonschema_description:"The city name to get weather for"`
+	Country string `json:"country,omitempty" jsonschema_description:"The country code (e.g., US, UK, IN)"`
+}
+
+type WeatherResult struct {
+	City        string  `json:"city"`
+	Temperature float64 `json:"temperature_celsius"`
+	Condition   string  `json:"condition"`
+	Humidity    int     `json:"humidity_percent"`
+	Wind        string  `json:"wind"`
+	Timestamp   string  `json:"timestamp"`
+}
+
+func getWeather(ctx tool.Context, args WeatherArgs) (WeatherResult, error) {
+	// Mock weather data for demonstration
+	weatherData := map[string]WeatherResult{
+		"tokyo":     {City: "Tokyo", Temperature: 18.5, Condition: "Partly Cloudy", Humidity: 65, Wind: "10 km/h NE"},
+		"new york":  {City: "New York", Temperature: 12.3, Condition: "Sunny", Humidity: 45, Wind: "15 km/h W"},
+		"london":    {City: "London", Temperature: 8.7, Condition: "Rainy", Humidity: 80, Wind: "20 km/h SW"},
+		"paris":     {City: "Paris", Temperature: 14.2, Condition: "Cloudy", Humidity: 70, Wind: "12 km/h N"},
+		"mumbai":    {City: "Mumbai", Temperature: 32.1, Condition: "Hot & Humid", Humidity: 85, Wind: "8 km/h SE"},
+		"delhi":     {City: "Delhi", Temperature: 28.5, Condition: "Hazy", Humidity: 60, Wind: "5 km/h E"},
+		"sydney":    {City: "Sydney", Temperature: 22.8, Condition: "Clear", Humidity: 55, Wind: "18 km/h NW"},
+		"singapore": {City: "Singapore", Temperature: 30.5, Condition: "Thunderstorms", Humidity: 90, Wind: "6 km/h S"},
+	}
+
+	cityLower := strings.ToLower(args.City)
+	if weather, ok := weatherData[cityLower]; ok {
+		weather.Timestamp = time.Now().UTC().Format(time.RFC3339)
+		return weather, nil
+	}
+
+	// Default response for unknown cities
+	return WeatherResult{
+		City:        args.City,
+		Temperature: 20.0,
+		Condition:   "Data unavailable - showing default",
+		Humidity:    50,
+		Wind:        "Unknown",
+		Timestamp:   time.Now().UTC().Format(time.RFC3339),
+	}, nil
+}
+
+// --- Unit Converter Tool ---
+type UnitConvertArgs struct {
+	Value    float64 `json:"value" jsonschema_description:"The value to convert"`
+	FromUnit string  `json:"from_unit" jsonschema_description:"Source unit (e.g., km, miles, celsius, fahrenheit, kg, pounds, meters, feet)"`
+	ToUnit   string  `json:"to_unit" jsonschema_description:"Target unit"`
+}
+
+type UnitConvertResult struct {
+	OriginalValue float64 `json:"original_value"`
+	FromUnit      string  `json:"from_unit"`
+	ConvertedValue float64 `json:"converted_value"`
+	ToUnit        string  `json:"to_unit"`
+	Error         string  `json:"error,omitempty"`
+}
+
+func convertUnits(ctx tool.Context, args UnitConvertArgs) (UnitConvertResult, error) {
+	from := strings.ToLower(args.FromUnit)
+	to := strings.ToLower(args.ToUnit)
+	value := args.Value
+	var result float64
+
+	// Temperature conversions
+	if (from == "celsius" || from == "c") && (to == "fahrenheit" || to == "f") {
+		result = (value * 9 / 5) + 32
+	} else if (from == "fahrenheit" || from == "f") && (to == "celsius" || to == "c") {
+		result = (value - 32) * 5 / 9
+	} else if (from == "celsius" || from == "c") && (to == "kelvin" || to == "k") {
+		result = value + 273.15
+	} else if (from == "kelvin" || from == "k") && (to == "celsius" || to == "c") {
+		result = value - 273.15
+	// Distance conversions
+	} else if (from == "km" || from == "kilometers") && (to == "miles" || to == "mi") {
+		result = value * 0.621371
+	} else if (from == "miles" || from == "mi") && (to == "km" || to == "kilometers") {
+		result = value * 1.60934
+	} else if (from == "meters" || from == "m") && (to == "feet" || to == "ft") {
+		result = value * 3.28084
+	} else if (from == "feet" || from == "ft") && (to == "meters" || to == "m") {
+		result = value * 0.3048
+	} else if (from == "inches" || from == "in") && (to == "cm" || to == "centimeters") {
+		result = value * 2.54
+	} else if (from == "cm" || from == "centimeters") && (to == "inches" || to == "in") {
+		result = value / 2.54
+	// Weight conversions
+	} else if (from == "kg" || from == "kilograms") && (to == "pounds" || to == "lbs" || to == "lb") {
+		result = value * 2.20462
+	} else if (from == "pounds" || from == "lbs" || from == "lb") && (to == "kg" || to == "kilograms") {
+		result = value * 0.453592
+	} else if (from == "grams" || from == "g") && (to == "ounces" || to == "oz") {
+		result = value * 0.035274
+	} else if (from == "ounces" || from == "oz") && (to == "grams" || to == "g") {
+		result = value * 28.3495
+	} else {
+		return UnitConvertResult{
+			Error: fmt.Sprintf("Unsupported conversion from %s to %s", from, to),
+		}, nil
+	}
+
+	return UnitConvertResult{
+		OriginalValue:  value,
+		FromUnit:       args.FromUnit,
+		ConvertedValue: result,
+		ToUnit:         args.ToUnit,
+	}, nil
+}
+
+// --- Random Fact Tool ---
+type FactArgs struct {
+	Category string `json:"category,omitempty" jsonschema_description:"Category of fact: science, history, nature, space, general"`
+}
+
+type FactResult struct {
+	Fact     string `json:"fact"`
+	Category string `json:"category"`
+}
+
+func getRandomFact(ctx tool.Context, args FactArgs) (FactResult, error) {
+	facts := map[string][]string{
+		"science": {
+			"Honey never spoils. Archaeologists have found 3000-year-old honey in Egyptian tombs that was still edible.",
+			"Octopuses have three hearts and blue blood.",
+			"A day on Venus is longer than its year.",
+			"Bananas are berries, but strawberries aren't.",
+			"Hot water freezes faster than cold water under certain conditions (Mpemba effect).",
+		},
+		"history": {
+			"Cleopatra lived closer in time to the Moon landing than to the construction of the Great Pyramid.",
+			"Oxford University is older than the Aztec Empire.",
+			"The shortest war in history lasted 38 to 45 minutes (Anglo-Zanzibar War).",
+			"Ancient Romans used urine as mouthwash due to its ammonia content.",
+			"The Great Fire of London destroyed 13,200 houses but only killed 6 people.",
+		},
+		"nature": {
+			"A group of flamingos is called a 'flamboyance'.",
+			"Cows have best friends and get stressed when separated.",
+			"Sloths can hold their breath longer than dolphins (up to 40 minutes).",
+			"A snail can sleep for three years.",
+			"Elephants are the only animals that can't jump.",
+		},
+		"space": {
+			"There are more stars in the universe than grains of sand on all of Earth's beaches.",
+			"One day on Mercury lasts 59 Earth days.",
+			"The footprints on the Moon will last for 100 million years.",
+			"Neutron stars are so dense that a teaspoon would weigh about 6 billion tons.",
+			"Space is completely silent because there's no atmosphere for sound to travel through.",
+		},
+		"general": {
+			"The inventor of the Pringles can is buried in one.",
+			"A jiffy is an actual unit of time: 1/100th of a second.",
+			"The shortest complete sentence in English is 'I am.'",
+			"A group of porcupines is called a prickle.",
+			"Nintendo was founded in 1889 as a playing card company.",
+		},
+	}
+
+	category := strings.ToLower(args.Category)
+	if category == "" {
+		category = "general"
+	}
+
+	factList, ok := facts[category]
+	if !ok {
+		factList = facts["general"]
+		category = "general"
+	}
+
+	// Simple pseudo-random selection based on current time
+	index := int(time.Now().UnixNano()) % len(factList)
+	return FactResult{
+		Fact:     factList[index],
+		Category: category,
+	}, nil
+}
+
+// ============================================================================
+// CALLBACK FUNCTIONS FOR TRACING
+// ============================================================================
+
+func onBeforeModel(ctx agent.CallbackContext, req *model.LLMRequest) (*model.LLMResponse, error) {
+	log.Printf("🔵 [TRACE] Before Model Call")
+	log.Printf("   Request contains %d content parts", len(req.Contents))
+	return nil, nil // Allow default LLM call
+}
+
+// ============================================================================
+// MAIN FUNCTION
+// ============================================================================
 
 func main() {
 	// Load environment variables from .env file
@@ -25,34 +287,198 @@ func main() {
 	ctx := context.Background()
 
 	// Create the Gemini model with API key from environment
-	model, err := gemini.NewModel(ctx, "gemini-2.0-flash", &genai.ClientConfig{
+	geminiModel, err := gemini.NewModel(ctx, "gemini-2.0-flash", &genai.ClientConfig{
 		APIKey: os.Getenv("GOOGLE_API_KEY"),
 	})
 	if err != nil {
 		log.Fatalf("Failed to create model: %v", err)
 	}
 
-	// Create the time agent with Google Search tool
+	// ========================================================================
+	// CREATE CUSTOM TOOLS
+	// ========================================================================
+
+	calculatorTool, err := functiontool.New(
+		functiontool.Config{
+			Name:        "calculator",
+			Description: "Performs mathematical calculations. Supports: add, subtract, multiply, divide, power, sqrt, sin, cos, tan, log, log10. For trigonometric functions, angles are in degrees.",
+		},
+		calculator,
+	)
+	if err != nil {
+		log.Fatalf("Failed to create calculator tool: %v", err)
+	}
+
+	weatherTool, err := functiontool.New(
+		functiontool.Config{
+			Name:        "get_weather",
+			Description: "Gets the current weather for a specified city. Returns temperature, conditions, humidity, and wind information.",
+		},
+		getWeather,
+	)
+	if err != nil {
+		log.Fatalf("Failed to create weather tool: %v", err)
+	}
+
+	unitConverterTool, err := functiontool.New(
+		functiontool.Config{
+			Name:        "convert_units",
+			Description: "Converts between different units of measurement. Supports temperature (celsius/fahrenheit/kelvin), distance (km/miles/meters/feet/inches/cm), and weight (kg/pounds/grams/ounces).",
+		},
+		convertUnits,
+	)
+	if err != nil {
+		log.Fatalf("Failed to create unit converter tool: %v", err)
+	}
+
+	factTool, err := functiontool.New(
+		functiontool.Config{
+			Name:        "get_random_fact",
+			Description: "Gets a random interesting fact. Categories: science, history, nature, space, general.",
+		},
+		getRandomFact,
+	)
+	if err != nil {
+		log.Fatalf("Failed to create fact tool: %v", err)
+	}
+
+	// ========================================================================
+	// CREATE SPECIALIZED AGENTS
+	// ========================================================================
+
+	// 1. Time Agent - Uses Google Search for real-time info
 	timeAgent, err := llmagent.New(llmagent.Config{
-		Name:        "hello_time_agent",
-		Model:       model,
-		Description: "Tells the current time in a specified city.",
-		Instruction: "You are a helpful assistant that tells the current time in a city. Use Google Search to find accurate, real-time information about the current time in different cities around the world.",
+		Name:        "time_agent",
+		Model:       geminiModel,
+		Description: "Specialist for time-related queries. Can tell the current time in any city worldwide using Google Search.",
+		Instruction: `You are a time specialist assistant. Your job is to:
+1. Tell users the current time in any city or timezone they ask about
+2. Use Google Search to find accurate, real-time information
+3. Convert between timezones when asked
+4. Provide information about daylight saving time when relevant
+
+Always be precise and mention the timezone (e.g., IST, EST, PST, UTC).`,
 		Tools: []tool.Tool{
 			geminitool.GoogleSearch{},
 		},
+		BeforeModelCallbacks: []llmagent.BeforeModelCallback{onBeforeModel},
 	})
 	if err != nil {
-		log.Fatalf("Failed to create agent: %v", err)
+		log.Fatalf("Failed to create time agent: %v", err)
 	}
 
-	// Configure the launcher with the agent
+	// 2. Math Agent - Calculator and unit conversion
+	mathAgent, err := llmagent.New(llmagent.Config{
+		Name:        "math_agent",
+		Model:       geminiModel,
+		Description: "Specialist for mathematical calculations, unit conversions, and numerical analysis.",
+		Instruction: `You are a mathematics specialist assistant. Your capabilities include:
+1. Basic arithmetic (add, subtract, multiply, divide)
+2. Advanced math (powers, roots, trigonometry, logarithms)
+3. Unit conversions (temperature, distance, weight)
+
+Always show your work and explain the steps. Use the calculator tool for accurate results.
+For trigonometric functions, remember the calculator uses degrees, not radians.`,
+		Tools: []tool.Tool{
+			calculatorTool,
+			unitConverterTool,
+		},
+		BeforeModelCallbacks: []llmagent.BeforeModelCallback{onBeforeModel},
+	})
+	if err != nil {
+		log.Fatalf("Failed to create math agent: %v", err)
+	}
+
+	// 3. Weather Agent - Weather information
+	weatherAgent, err := llmagent.New(llmagent.Config{
+		Name:        "weather_agent",
+		Model:       geminiModel,
+		Description: "Specialist for weather information and forecasts for cities around the world.",
+		Instruction: `You are a weather specialist assistant. You can:
+1. Provide current weather conditions for any city
+2. Give temperature, humidity, and wind information
+3. Offer weather-related advice (what to wear, travel considerations)
+
+Use the get_weather tool to fetch weather data. Present the information in a friendly, easy-to-understand format.`,
+		Tools: []tool.Tool{
+			weatherTool,
+		},
+		BeforeModelCallbacks: []llmagent.BeforeModelCallback{onBeforeModel},
+	})
+	if err != nil {
+		log.Fatalf("Failed to create weather agent: %v", err)
+	}
+
+	// 4. Knowledge Agent - Facts and general knowledge with search
+	knowledgeAgent, err := llmagent.New(llmagent.Config{
+		Name:        "knowledge_agent",
+		Model:       geminiModel,
+		Description: "Specialist for general knowledge, facts, trivia, and information lookup.",
+		Instruction: `You are a knowledge specialist assistant. You can:
+1. Share interesting facts about science, history, nature, space
+2. Answer general knowledge questions
+3. Use Google Search for current events and detailed information
+4. Provide educational explanations
+
+Be engaging and informative. When sharing facts, add context to make them memorable.`,
+		Tools: []tool.Tool{
+			factTool,
+			geminitool.GoogleSearch{},
+		},
+		BeforeModelCallbacks: []llmagent.BeforeModelCallback{onBeforeModel},
+	})
+	if err != nil {
+		log.Fatalf("Failed to create knowledge agent: %v", err)
+	}
+
+	// 5. Main Coordinator Agent - Routes to specialists
+	coordinatorAgent, err := llmagent.New(llmagent.Config{
+		Name:        "assistant",
+		Model:       geminiModel,
+		Description: "Main AI assistant that coordinates with specialist agents for various tasks.",
+		Instruction: `You are a helpful AI assistant coordinator. You have access to several specialist agents:
+
+1. **time_agent**: For time-related queries (current time, timezone conversions)
+2. **math_agent**: For calculations, math problems, and unit conversions
+3. **weather_agent**: For weather information in any city
+4. **knowledge_agent**: For facts, trivia, and general knowledge
+
+For specialized tasks, delegate to the appropriate agent by transferring to them.
+For general conversation or simple questions, respond directly.
+
+Be friendly, helpful, and efficient. Always aim to provide the most accurate and useful response.`,
+		SubAgents: []agent.Agent{
+			timeAgent,
+			mathAgent,
+			weatherAgent,
+			knowledgeAgent,
+		},
+		BeforeModelCallbacks: []llmagent.BeforeModelCallback{onBeforeModel},
+	})
+	if err != nil {
+		log.Fatalf("Failed to create coordinator agent: %v", err)
+	}
+
+	// ========================================================================
+	// CONFIGURE LAUNCHER
+	// ========================================================================
+
+	// Configure the launcher with the coordinator agent (which has sub-agents)
 	config := &launcher.Config{
-		AgentLoader: agent.NewSingleLoader(timeAgent),
+		AgentLoader: agent.NewSingleLoader(coordinatorAgent),
 	}
 
 	// Create and execute the launcher
 	l := full.NewLauncher()
+
+	log.Println("🚀 Starting ADK Go Multi-Agent System")
+	log.Println("📋 Available Agents:")
+	log.Println("   - assistant (main coordinator)")
+	log.Println("   - time_agent (time & timezone)")
+	log.Println("   - math_agent (calculator & conversions)")
+	log.Println("   - weather_agent (weather info)")
+	log.Println("   - knowledge_agent (facts & search)")
+
 	if err = l.Execute(ctx, config, os.Args[1:]); err != nil {
 		log.Fatalf("Run failed: %v\n\n%s", err, l.CommandLineSyntax())
 	}
